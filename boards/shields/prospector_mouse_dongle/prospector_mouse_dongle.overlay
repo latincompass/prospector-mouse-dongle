@@ -127,7 +127,10 @@
     cs-gpios = <&xiao_d 9 GPIO_ACTIVE_LOW>;
 };
 
-&mipi_dbi {
+/* MIPI DBI wrapper for ST7789V - define a new node (not &label, which does
+ * not exist on this board). Matches the upstream scanner shield exactly. */
+/ {
+    mipi_dbi {
     compatible = "zephyr,mipi-dbi-spi";
     spi-dev = <&spi3>;
     dc-gpios = <&xiao_d 7 GPIO_ACTIVE_HIGH>;
@@ -160,5 +163,6 @@
         nvgam-param = [D0 04 0C 11 13 2C 3F 44 51 2F 1F 1F 20 23];
         ram-param = [00 F0];
         rgb-param = [CD 08 14];
+        };
     };
 };
