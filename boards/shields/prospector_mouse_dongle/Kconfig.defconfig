@@ -77,7 +77,9 @@ config LV_FONT_MONTSERRAT_16
 config LV_FONT_MONTSERRAT_20
     default y
 
-config LV_FONT_DEFAULT_MONTSERRAT_16
-    default y
+# NOTE: LV_FONT_DEFAULT_MONTSERRAT_16 is a choice symbol. Setting it via a
+# Kconfig `default` produces "defaults do not affect choice symbols" warnings
+# that ZMK CI treats as fatal. The widget selects fonts explicitly, so no
+# default-font override is needed here.
 
 endif
