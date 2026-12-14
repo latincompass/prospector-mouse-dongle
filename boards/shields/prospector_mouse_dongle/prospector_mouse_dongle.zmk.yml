@@ -1,0 +1,11 @@
+file_format: "1"
+id: prospector_mouse_dongle
+name: Prospector Mouse Dongle
+type: shield
+url: https://github.com/latincompass/prospector-mouse-dongle
+requires: [xiao_ble]
+features:
+  - keys
+  - display
+siblings:
+  - prospector_scanner

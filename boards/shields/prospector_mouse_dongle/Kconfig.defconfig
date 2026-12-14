@@ -1,0 +1,83 @@
+# Prospector Mouse Dongle - split CENTRAL + graphical mouse display
+# Copyright (c) 2026
+# SPDX-License-Identifier: MIT
+
+if SHIELD_PROSPECTOR_MOUSE_DONGLE
+
+config ZMK_KEYBOARD_NAME
+    default "Mou Dongle"
+
+# ---- Split central: this is the receiver the PC talks to ------------------
+config ZMK_SPLIT
+    default y
+
+config ZMK_SPLIT_ROLE_CENTRAL
+    default y
+
+config ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS
+    default 1
+
+config ZMK_BLE
+    default y
+
+config ZMK_USB
+    default y
+
+# ---- Pointing: required for the HID mouse report the widget reads ---------
+config ZMK_POINTING
+    default y
+
+# MIPI DBI for ST7789V (bool required for Zephyr 3.5.0 compatibility)
+config MIPI_DBI
+    bool
+    default y
+
+config SPI
+    default y
+
+choice ST7789V_PIXEL_FORMAT
+    default ST7789V_RGB565
+endchoice
+
+# ---- LVGL basic settings (same values as the proven scanner shield) -------
+config LV_Z_VDB_SIZE
+    default 100
+
+config LV_DPI_DEF
+    default 261
+
+config LV_Z_BITS_PER_PIXEL
+    default 16
+
+choice LV_COLOR_DEPTH
+    default LV_COLOR_DEPTH_16
+endchoice
+
+config LV_COLOR_16_SWAP
+    default y
+
+config LV_Z_MEM_POOL_SIZE
+    default 24576
+
+# ---- Select our custom status screen --------------------------------------
+choice ZMK_DISPLAY_STATUS_SCREEN
+    default ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
+endchoice
+
+config ZMK_DISPLAY
+    default y
+
+# Fonts used by the mouse widget
+config LV_FONT_MONTSERRAT_12
+    default y
+
+config LV_FONT_MONTSERRAT_16
+    default y
+
+config LV_FONT_MONTSERRAT_20
+    default y
+
+config LV_FONT_DEFAULT_MONTSERRAT_16
+    default y
+
+endif

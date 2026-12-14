@@ -1,4 +1,4 @@
-name: prospector-zmk-module
+name: prospector-mouse-dongle
 build:
   cmake: .
   kconfig: Kconfig
