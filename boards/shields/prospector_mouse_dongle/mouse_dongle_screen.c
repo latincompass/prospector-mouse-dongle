@@ -50,9 +50,34 @@ LOG_MODULE_REGISTER(mouse_dongle_screen, LOG_LEVEL_INF);
  * the 32-bit bitmap transfer clean across the two threads. */
 static atomic_t g_button_bits = ATOMIC_INIT(0);
 
+/* Scroll-wheel feedback, written from the input callback, read by the LVGL
+ * timer. g_wheel_delta accumulates signed ticks; g_wheel_time is the 32-bit
+ * uptime of the last wheel event (0 = never). */
+static atomic_t g_wheel_delta = ATOMIC_INIT(0);
+static atomic_t g_wheel_time = ATOMIC_INIT(0);
+#define WHEEL_ACTIVE_MS 400
+
 static void mouse_input_cb(struct input_event *evt, void *user_data)
 {
     ARG_UNUSED(user_data);
+
+    /* Wheel scrolling: INPUT_REL_WHEEL / INPUT_REL_HWHEEL are emitted by the
+     * &ec_s input-two-axis behaviour on the central. Accumulate for the
+     * on-screen rolling animation. Clamp so the label stays short. */
+    if (evt->type == INPUT_EV_REL &&
+        (evt->code == INPUT_REL_WHEEL || evt->code == INPUT_REL_HWHEEL) &&
+        evt->value != 0) {
+        atomic_val_t d = atomic_get(&g_wheel_delta) + evt->value;
+        if (d > 99) {
+            d = 99;
+        }
+        if (d < -99) {
+            d = -99;
+        }
+        atomic_set(&g_wheel_delta, d);
+        atomic_set(&g_wheel_time, (atomic_val_t)k_uptime_get_32());
+        return;
+    }
 
     /* Mouse buttons arrive as KEY events in the INPUT_BTN_0..4 range. */
     if (evt->type != INPUT_EV_KEY) {
@@ -78,6 +103,7 @@ INPUT_CALLBACK_DEFINE(NULL, mouse_input_cb, NULL);
 static char stbuf_name[32] = "HASUobs";
 static char stbuf_layer[24] = "DEF";
 static char stbuf_status[40] = "Waiting for mouse...";
+static char stbuf_wheel[16] = "";
 
 /* ---- LVGL objects -------------------------------------------------------- */
 static lv_obj_t *screen;
@@ -91,6 +117,10 @@ static lv_obj_t *btn_right;
 static lv_obj_t *btn_middle;
 static lv_obj_t *btn_back;
 static lv_obj_t *btn_forward;
+static lv_obj_t *wheel_tick_up;   /* chevron above wheel, lights on scroll up */
+static lv_obj_t *wheel_tick_down; /* chevron below wheel, lights on scroll down */
+static lv_obj_t *wheel_inner;     /* the moving wheel treads */
+static lv_obj_t *lbl_wheel;       /* scroll direction + tick count */
 
 /* ---- Colours: high-contrast RED / BLUE theme ----------------------------- */
 #define C_BG         lv_color_hex(0x0B0E14)   /* near-black background */
@@ -167,12 +197,44 @@ static void create_mouse_graphic(void)
     lv_label_set_text(lbl_right, "R");
     style_button_label(lbl_right, C_TEXT);
 
-    /* Scroll wheel between the two plates - TEAL */
+    /* Scroll wheel between the two plates - TEAL.
+     * btn_middle doubles as the middle-click target and the wheel track;
+     * wheel_inner slides up/down inside it to animate scrolling. */
     btn_middle = lv_obj_create(mouse_body);
-    lv_obj_set_size(btn_middle, 14, 30);
-    lv_obj_align(btn_middle, LV_ALIGN_TOP_MID, 0, 20);
+    lv_obj_set_size(btn_middle, 16, 40);
+    lv_obj_align(btn_middle, LV_ALIGN_TOP_MID, 0, 12);
     style_plate(btn_middle, C_MID_IDLE, C_MID_ON);
-    lv_obj_set_style_radius(btn_middle, 7, LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(btn_middle, 8, LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_all(btn_middle, 0, LV_STATE_DEFAULT);
+
+    wheel_inner = lv_obj_create(btn_middle);
+    lv_obj_set_size(wheel_inner, 10, 12);
+    lv_obj_align(wheel_inner, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_bg_color(wheel_inner, C_MID_ON, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(wheel_inner, LV_OPA_COVER, LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(wheel_inner, 5, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(wheel_inner, 0, LV_STATE_DEFAULT);
+    lv_obj_clear_flag(wheel_inner, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Direction chevrons above/below the wheel (ASCII-safe glyphs). */
+    wheel_tick_up = lv_label_create(mouse_body);
+    lv_label_set_text_static(wheel_tick_up, "^");
+    lv_obj_set_style_text_font(wheel_tick_up, &lv_font_montserrat_16, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(wheel_tick_up, C_MID_IDLE, LV_STATE_DEFAULT);
+    lv_obj_align(wheel_tick_up, LV_ALIGN_TOP_MID, 0, -2);
+
+    wheel_tick_down = lv_label_create(mouse_body);
+    lv_label_set_text_static(wheel_tick_down, "v");
+    lv_obj_set_style_text_font(wheel_tick_down, &lv_font_montserrat_16, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(wheel_tick_down, C_MID_IDLE, LV_STATE_DEFAULT);
+    lv_obj_align(wheel_tick_down, LV_ALIGN_TOP_MID, 0, 53);
+
+    /* Scroll amount / direction readout, sits just below the wheel. */
+    lbl_wheel = lv_label_create(mouse_body);
+    lv_label_set_text_static(lbl_wheel, "");
+    lv_obj_set_style_text_font(lbl_wheel, &lv_font_montserrat_12, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_wheel, C_MID_ON, LV_STATE_DEFAULT);
+    lv_obj_align(lbl_wheel, LV_ALIGN_TOP_MID, 0, 70);
 
     /* Side buttons: MB4 back (upper), MB5 forward (lower) on the left edge - AMBER */
     btn_back = lv_obj_create(mouse_body);
@@ -228,6 +290,60 @@ static void mouse_poll_cb(lv_timer_t *timer)
     if (btn_forward) {
         if (buttons & MDB_FORWARD) lv_obj_add_state(btn_forward, LV_STATE_CHECKED);
         else lv_obj_clear_state(btn_forward, LV_STATE_CHECKED);
+    }
+
+    /* ---- Scroll-wheel animation -----------------------------------------
+     * While wheel events are arriving, slide the inner tread toward the
+     * scroll direction and light the matching chevron. After WHEEL_ACTIVE_MS
+     * of inactivity, snap back to centre and dim. This is pure visual
+     * feedback - the real wheel report is produced by the pointing listener. */
+    {
+        uint32_t last = (uint32_t)atomic_get(&g_wheel_time);
+        uint32_t now = k_uptime_get_32();
+        bool active = (last != 0) && ((now - last) < WHEEL_ACTIVE_MS);
+        int32_t delta = (int32_t)atomic_get(&g_wheel_delta);
+
+        if (active && delta != 0) {
+            /* y offset: negative = scroll up, positive = scroll down.
+             * Clamp to +/-10 px so the tread stays inside the 40px track. */
+            int32_t yoff = delta > 0 ? 10 : -10;
+            if (wheel_inner) {
+                lv_obj_align(wheel_inner, LV_ALIGN_CENTER, 0, yoff);
+            }
+            if (wheel_tick_up) {
+                lv_obj_set_style_text_color(wheel_tick_up,
+                                            delta < 0 ? C_MID_ON : C_MID_IDLE,
+                                            LV_STATE_DEFAULT);
+            }
+            if (wheel_tick_down) {
+                lv_obj_set_style_text_color(wheel_tick_down,
+                                            delta > 0 ? C_MID_ON : C_MID_IDLE,
+                                            LV_STATE_DEFAULT);
+            }
+            if (lbl_wheel) {
+                snprintf(stbuf_wheel, sizeof(stbuf_wheel), "%s %u",
+                         delta < 0 ? "UP" : "DN", (unsigned)(delta < 0 ? -delta : delta));
+                lv_label_set_text_static(lbl_wheel, stbuf_wheel);
+            }
+        } else {
+            if (wheel_inner) {
+                lv_obj_align(wheel_inner, LV_ALIGN_CENTER, 0, 0);
+            }
+            if (wheel_tick_up) {
+                lv_obj_set_style_text_color(wheel_tick_up, C_MID_IDLE, LV_STATE_DEFAULT);
+            }
+            if (wheel_tick_down) {
+                lv_obj_set_style_text_color(wheel_tick_down, C_MID_IDLE, LV_STATE_DEFAULT);
+            }
+            if (lbl_wheel) {
+                lv_label_set_text_static(lbl_wheel, "");
+            }
+            /* Reset the accumulator once idle so each gesture starts fresh. */
+            if (last != 0) {
+                atomic_set(&g_wheel_time, 0);
+                atomic_set(&g_wheel_delta, 0);
+            }
+        }
     }
 
     /* Layer name from the central's own keymap */
