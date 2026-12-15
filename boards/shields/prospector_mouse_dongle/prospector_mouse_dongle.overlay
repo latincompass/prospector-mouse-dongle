@@ -20,11 +20,14 @@
         zephyr,display = &st7789v;
     };
 
-    /* No physical keys on the dongle; key events arrive over the split link. */
+    /* No physical keys on the dongle; key events arrive over the split link.
+     * IMPORTANT: dimensions MUST match the 3x3 / 9-key central keymap. A 0x0
+     * kscan makes ZMK_KEYMAP_LEN=0, so all 9 &mkp bindings are dropped as
+     * "excess elements" and mouse buttons never fire (position out of bounds). */
     mock_kscan: mock_kscan_0 {
         compatible = "zmk,kscan-mock";
-        columns = <0>;
-        rows = <0>;
+        columns = <3>;
+        rows = <3>;
         events = <0>;
     };
 

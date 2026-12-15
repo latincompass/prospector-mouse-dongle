@@ -4,20 +4,22 @@
  * Copyright (c) 2026
  * SPDX-License-Identifier: MIT
  *
- * Runs on the split CENTRAL (the dongle). Reads the live HID mouse report that
- * the central itself generates from the peripheral's key events, so there is
- * no extra protocol, no polling of BLE advertisements, and no noticeable lag:
+ * Runs on the split CENTRAL (the dongle). Button state is tracked by directly
+ * subscribing to the Zephyr input events emitted by the &mkp behaviour, so the
+ * display never depends on the lifetime of the HID report (which is cleared
+ * after every send). The live HID report is OR-ed in as a fallback.
  *
- *   zmk_hid_get_mouse_report()->body.buttons  bits:
- *     BIT(0) MB1 / LCLK    BIT(1) MB2 / RCLK    BIT(2) MB3 / MCLK
- *     BIT(3) MB4 (back)    BIT(4) MB5 (forward)
+ *   &mkp LCLK/MCLK/RCLK/MB4/MB5 -> INPUT_BTN_0..4 -> this widget + HID report
  *
- * The widget draws a top-down mouse: left / right click plates, scroll wheel,
- * and the two side buttons, each lighting up while held.
+ * The widget draws a top-down mouse in high-contrast red/blue:
+ *   left plate = RED, right plate = BLUE, idle = dark tint of the same hue,
+ *   pressed = bright fill + white border. Scroll wheel and side buttons too.
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/input/input.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <lvgl.h>
 #include <zmk/display.h>
 #include <zmk/display/status_screen.h>
@@ -33,16 +35,44 @@
 
 LOG_MODULE_REGISTER(mouse_dongle_screen, LOG_LEVEL_INF);
 
-/* ---- Button bit definitions (match dt-bindings/zmk/pointing.h) ------------ */
-#define MDB_LEFT   BIT(0)  /* MB1 / LCLK */
-#define MDB_RIGHT  BIT(1)  /* MB2 / RCLK */
-#define MDB_MIDDLE BIT(2)  /* MB3 / MCLK */
-#define MDB_BACK   BIT(3)  /* MB4 */
-#define MDB_FORWARD BIT(4) /* MB5 */
+/* ---- Button bit definitions (match INPUT_BTN_0+n and pointing.h) --------- */
+#define MDB_LEFT   BIT(0)  /* MB1 / LCLK / INPUT_BTN_0 */
+#define MDB_RIGHT  BIT(1)  /* MB2 / RCLK / INPUT_BTN_1 */
+#define MDB_MIDDLE BIT(2)  /* MB3 / MCLK / INPUT_BTN_2 */
+#define MDB_BACK   BIT(3)  /* MB4 / back  / INPUT_BTN_3 */
+#define MDB_FORWARD BIT(4) /* MB5 / fwd   / INPUT_BTN_4 */
 
-/* Refresh period. 25 ms = 40 Hz: fast enough that a click is never missed
- * visually (typical click > 50 ms), while LVGL work stays trivial. */
-#define MOUSE_POLL_MS 25
+/* Refresh period for label/connection fields. Buttons update via event. */
+#define MOUSE_POLL_MS 50
+
+/* ---- Event-driven button bitmap ----------------------------------------- */
+/* Written from the input work queue, read from the LVGL thread. atomic keeps
+ * the 32-bit bitmap transfer clean across the two threads. */
+static atomic_t g_button_bits = ATOMIC_INIT(0);
+
+static void mouse_input_cb(struct input_event *evt, void *user_data)
+{
+    ARG_UNUSED(user_data);
+
+    /* Mouse buttons arrive as KEY events in the INPUT_BTN_0..4 range. */
+    if (evt->type != INPUT_EV_KEY) {
+        return;
+    }
+    if (evt->code < INPUT_BTN_0 || evt->code > INPUT_BTN_4) {
+        return;
+    }
+
+    uint32_t bit = BIT(evt->code - INPUT_BTN_0);
+    if (evt->value) {
+        atomic_or(&g_button_bits, bit);
+    } else {
+        atomic_and(&g_button_bits, ~bit);
+    }
+}
+
+/* dev == NULL -> receive events from ALL input devices, including the &mkp
+ * behaviour device on the central. This is the primary, zero-latency path. */
+INPUT_CALLBACK_DEFINE(NULL, mouse_input_cb, NULL);
 
 /* ---- Static text buffers: avoid LVGL heap churn -------------------------- */
 static char stbuf_name[32] = "HASUobs";
@@ -62,37 +92,43 @@ static lv_obj_t *btn_middle;
 static lv_obj_t *btn_back;
 static lv_obj_t *btn_forward;
 
-static lv_obj_t *lbl_left;
-static lv_obj_t *lbl_right;
-static lv_obj_t *lbl_back;
-static lv_obj_t *lbl_forward;
+/* ---- Colours: high-contrast RED / BLUE theme ----------------------------- */
+#define C_BG         lv_color_hex(0x0B0E14)   /* near-black background */
+#define C_PANEL      lv_color_hex(0x1B2430)   /* dark slate mouse body   */
+#define C_BORDER     lv_color_hex(0x3D4A5C)   /* body outline            */
 
-static lv_timer_t *poll_timer;
+/* Left = BLUE, Right = RED. Idle stays visibly tinted; pressed goes bright
+ * with a white outline so state is unmistakable on the small round LCD. */
+#define C_LEFT_IDLE  lv_color_hex(0x1E5AA8)   /* medium blue  */
+#define C_LEFT_ON    lv_color_hex(0x4DA3FF)   /* bright blue  */
+#define C_RIGHT_IDLE lv_color_hex(0xA82A2A)   /* medium red   */
+#define C_RIGHT_ON   lv_color_hex(0xFF5B5B)   /* bright red   */
+#define C_MID_IDLE   lv_color_hex(0x2E7D6B)   /* teal         */
+#define C_MID_ON     lv_color_hex(0x5FE0C0)   /* bright teal  */
+#define C_SIDE_IDLE  lv_color_hex(0x8A6D1F)   /* amber        */
+#define C_SIDE_ON    lv_color_hex(0xFFD45B)   /* bright amber */
 
-/* Colours - flat, high contrast on the round LCD */
-#define C_BG        lv_color_hex(0x101418)
-#define C_PANEL     lv_color_hex(0x2A3038)
-#define C_IDLE      lv_color_hex(0x3C444E)
-#define C_LEFT_ON   lv_color_hex(0x4A90E2)  /* blue   */
-#define C_RIGHT_ON  lv_color_hex(0xE24A4A)  /* red    */
-#define C_MID_ON    lv_color_hex(0x50C878)  /* green  */
-#define C_SIDE_ON   lv_color_hex(0xF0A500)  /* amber  */
-#define C_TEXT      lv_color_white()
-#define C_MUTED     lv_color_hex(0x9AA4B0)
+#define C_TEXT       lv_color_white()
+#define C_MUTED      lv_color_hex(0xAAB4C0)
 
-static void style_button(lv_obj_t *obj, lv_color_t on_color)
+/* Helper: style a button plate with distinct idle/on colours. */
+static void style_plate(lv_obj_t *obj, lv_color_t idle, lv_color_t on)
 {
-    lv_obj_set_style_bg_color(obj, C_IDLE, LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(obj, on_color, LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(obj, idle, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(obj, on, LV_STATE_CHECKED);
     lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_STATE_DEFAULT);
     lv_obj_set_style_radius(obj, 8, LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(obj, 0, LV_STATE_DEFAULT);
+    /* White outline when pressed makes the state pop. */
+    lv_obj_set_style_border_width(obj, 3, LV_STATE_CHECKED);
+    lv_obj_set_style_border_color(obj, C_TEXT, LV_STATE_CHECKED);
     lv_obj_set_style_pad_all(obj, 0, LV_STATE_DEFAULT);
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
 }
 
-static void style_button_label(lv_obj_t *label)
+static void style_button_label(lv_obj_t *label, lv_color_t color)
 {
-    lv_obj_set_style_text_color(label, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(label, color, LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(label, &lv_font_montserrat_16, LV_STATE_DEFAULT);
     lv_obj_center(label);
 }
@@ -107,69 +143,69 @@ static void create_mouse_graphic(void)
     lv_obj_set_style_bg_color(mouse_body, C_PANEL, LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(mouse_body, LV_OPA_COVER, LV_STATE_DEFAULT);
     lv_obj_set_style_radius(mouse_body, 60, LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(mouse_body, 2, LV_STATE_DEFAULT);
-    lv_obj_set_style_border_color(mouse_body, lv_color_hex(0x505A66), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(mouse_body, 3, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_color(mouse_body, C_BORDER, LV_STATE_DEFAULT);
     lv_obj_clear_flag(mouse_body, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Left click plate */
+    /* Left click plate - BLUE */
     btn_left = lv_obj_create(mouse_body);
     lv_obj_set_size(btn_left, 60, 62);
     lv_obj_align(btn_left, LV_ALIGN_TOP_LEFT, 4, 4);
-    style_button(btn_left, C_LEFT_ON);
+    style_plate(btn_left, C_LEFT_IDLE, C_LEFT_ON);
 
-    lbl_left = lv_label_create(btn_left);
+    lv_obj_t *lbl_left = lv_label_create(btn_left);
     lv_label_set_text(lbl_left, "L");
-    style_button_label(lbl_left);
+    style_button_label(lbl_left, C_TEXT);
 
-    /* Right click plate */
+    /* Right click plate - RED */
     btn_right = lv_obj_create(mouse_body);
     lv_obj_set_size(btn_right, 60, 62);
     lv_obj_align(btn_right, LV_ALIGN_TOP_RIGHT, -4, 4);
-    style_button(btn_right, C_RIGHT_ON);
+    style_plate(btn_right, C_RIGHT_IDLE, C_RIGHT_ON);
 
-    lbl_right = lv_label_create(btn_right);
+    lv_obj_t *lbl_right = lv_label_create(btn_right);
     lv_label_set_text(lbl_right, "R");
-    style_button_label(lbl_right);
+    style_button_label(lbl_right, C_TEXT);
 
-    /* Scroll wheel between the two plates */
+    /* Scroll wheel between the two plates - TEAL */
     btn_middle = lv_obj_create(mouse_body);
     lv_obj_set_size(btn_middle, 14, 30);
     lv_obj_align(btn_middle, LV_ALIGN_TOP_MID, 0, 20);
-    style_button(btn_middle, C_MID_ON);
+    style_plate(btn_middle, C_MID_IDLE, C_MID_ON);
     lv_obj_set_style_radius(btn_middle, 7, LV_STATE_DEFAULT);
 
-    /* Side buttons: MB4 back (upper), MB5 forward (lower) on the left edge */
+    /* Side buttons: MB4 back (upper), MB5 forward (lower) on the left edge - AMBER */
     btn_back = lv_obj_create(mouse_body);
     lv_obj_set_size(btn_back, 18, 30);
     lv_obj_align(btn_back, LV_ALIGN_LEFT_MID, -6, -34);
-    style_button(btn_back, C_SIDE_ON);
-
-    lbl_back = lv_label_create(btn_back);
+    style_plate(btn_back, C_SIDE_IDLE, C_SIDE_ON);
+    lv_obj_t *lbl_back = lv_label_create(btn_back);
     lv_label_set_text(lbl_back, "4");
-    style_button_label(lbl_back);
+    style_button_label(lbl_back, C_TEXT);
     lv_obj_set_style_text_font(lbl_back, &lv_font_montserrat_12, LV_STATE_DEFAULT);
 
     btn_forward = lv_obj_create(mouse_body);
     lv_obj_set_size(btn_forward, 18, 30);
     lv_obj_align(btn_forward, LV_ALIGN_LEFT_MID, -6, 4);
-    style_button(btn_forward, C_SIDE_ON);
-
-    lbl_forward = lv_label_create(btn_forward);
+    style_plate(btn_forward, C_SIDE_IDLE, C_SIDE_ON);
+    lv_obj_t *lbl_forward = lv_label_create(btn_forward);
     lv_label_set_text(lbl_forward, "5");
-    style_button_label(lbl_forward);
+    style_button_label(lbl_forward, C_TEXT);
     lv_obj_set_style_text_font(lbl_forward, &lv_font_montserrat_12, LV_STATE_DEFAULT);
 }
 
-/* ---- Poll HID report and update the widget -------------------------------- */
+/* ---- Poll: combine event bitmap + HID report, update widgets ------------- */
 static void mouse_poll_cb(lv_timer_t *timer)
 {
     ARG_UNUSED(timer);
 
-    uint8_t buttons = 0;
+    uint32_t buttons = atomic_get(&g_button_bits);
+
+    /* Fallback: OR in the live HID report in case input events were missed. */
     if (IS_ENABLED(CONFIG_ZMK_POINTING)) {
         struct zmk_hid_mouse_report *report = zmk_hid_get_mouse_report();
         if (report != NULL) {
-            buttons = report->body.buttons;
+            buttons |= report->body.buttons;
         }
     }
 
@@ -262,7 +298,7 @@ lv_obj_t *zmk_display_status_screen(void)
     lv_obj_set_style_text_color(lbl_layer, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_layer, LV_ALIGN_BOTTOM_MID, 0, -12);
 
-    poll_timer = lv_timer_create(mouse_poll_cb, MOUSE_POLL_MS, NULL);
+    lv_timer_create(mouse_poll_cb, MOUSE_POLL_MS, NULL);
     mouse_poll_cb(NULL);
 
     return screen;
