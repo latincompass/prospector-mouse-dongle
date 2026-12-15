@@ -17,6 +17,8 @@
  */
 
 #include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/led.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/input/input.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
@@ -57,9 +59,61 @@ static atomic_t g_wheel_delta = ATOMIC_INIT(0);
 static atomic_t g_wheel_time = ATOMIC_INIT(0);
 #define WHEEL_ACTIVE_MS 400
 
+/* ---- Screen sleep: blank the backlight after inactivity ------------------ */
+#define SLEEP_IDLE_MS (5 * 60 * 1000) /* 5 minutes of no mouse activity */
+#define BACKLIGHT_ON  65              /* matches backlight_init.c default */
+
+/* g_last_activity = 32-bit uptime of the last real mouse event (0 = never).
+ * g_sleeping = 1 once the screen has been blanked. Both are written from the
+ * input callback / LVGL timer and read across threads, so use atomics. */
+static atomic_t g_last_activity = ATOMIC_INIT(0);
+static atomic_t g_sleeping = ATOMIC_INIT(0);
+
+/* PWM backlight node - same one backlight_init.c uses at boot. */
+#if DT_HAS_COMPAT_STATUS_OKAY(pwm_leds)
+#define BACKLIGHT_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(pwm_leds)
+static const struct device *backlight_dev = DEVICE_DT_GET(BACKLIGHT_NODE);
+#define HAS_BACKLIGHT 1
+#else
+#define HAS_BACKLIGHT 0
+#endif
+
+/* Safe from both the LVGL timer thread and the input work-queue thread
+ * (both are regular threads, not ISR; led_set_brightness may sleep). */
+static void set_backlight(bool on)
+{
+#if HAS_BACKLIGHT
+    if (!device_is_ready(backlight_dev)) {
+        return;
+    }
+    (void)led_set_brightness(backlight_dev, 0, on ? BACKLIGHT_ON : 0);
+#endif
+}
+
 static void mouse_input_cb(struct input_event *evt, void *user_data)
 {
     ARG_UNUSED(user_data);
+
+    /* ---- Sleep / wake ----------------------------------------------------
+     * Any real mouse activity keeps the display awake, and wakes it from
+     * sleep. Activity = a mouse button, the wheel, or pointer motion (X/Y).
+     * Ignore the synthetic events our own widget never cares about. */
+    bool activity = false;
+    if (evt->type == INPUT_EV_KEY &&
+        evt->code >= INPUT_BTN_0 && evt->code <= INPUT_BTN_4) {
+        activity = true;
+    } else if (evt->type == INPUT_EV_REL &&
+               (evt->code == INPUT_REL_WHEEL || evt->code == INPUT_REL_HWHEEL ||
+                evt->code == INPUT_REL_X || evt->code == INPUT_REL_Y)) {
+        activity = true;
+    }
+    if (activity) {
+        atomic_set(&g_last_activity, (atomic_val_t)k_uptime_get_32());
+        if (atomic_get(&g_sleeping)) {
+            atomic_set(&g_sleeping, 0);
+            set_backlight(true);
+        }
+    }
 
     /* Wheel scrolling: INPUT_REL_WHEEL / INPUT_REL_HWHEEL are emitted by the
      * &ec_s input-two-axis behaviour on the central. Accumulate for the
@@ -261,6 +315,30 @@ static void mouse_poll_cb(lv_timer_t *timer)
 {
     ARG_UNUSED(timer);
 
+    /* ---- Sleep: blank after 5 min of no activity ------------------------
+     * Wake-up is handled immediately in mouse_input_cb. While asleep we skip
+     * all widget/LVGL work so the display thread stays cheap; the 50ms timer
+     * itself keeps running (it is our liveness heartbeat), it just does less. */
+    uint32_t last_act = (uint32_t)atomic_get(&g_last_activity);
+    uint32_t now = k_uptime_get_32();
+    if (!atomic_get(&g_sleeping) && last_act != 0 &&
+        (now - last_act) >= SLEEP_IDLE_MS) {
+        atomic_set(&g_sleeping, 1);
+        /* Snap the wheel animation home before blanking so the frozen frame
+         * never shows a stuck offset when the screen is later woken. */
+        if (wheel_inner) {
+            lv_obj_align(wheel_inner, LV_ALIGN_CENTER, 0, 0);
+        }
+        atomic_set(&g_wheel_time, 0);
+        atomic_set(&g_wheel_delta, 0);
+        set_backlight(false);
+        LOG_INF("Screen sleep: blank after %u ms idle", (now - last_act));
+        return;
+    }
+    if (atomic_get(&g_sleeping)) {
+        return; /* asleep: nothing to repaint */
+    }
+
     uint32_t buttons = atomic_get(&g_button_bits);
 
     /* Fallback: OR in the live HID report in case input events were missed. */
@@ -299,7 +377,6 @@ static void mouse_poll_cb(lv_timer_t *timer)
      * feedback - the real wheel report is produced by the pointing listener. */
     {
         uint32_t last = (uint32_t)atomic_get(&g_wheel_time);
-        uint32_t now = k_uptime_get_32();
         bool active = (last != 0) && ((now - last) < WHEEL_ACTIVE_MS);
         int32_t delta = (int32_t)atomic_get(&g_wheel_delta);
 
@@ -413,6 +490,11 @@ lv_obj_t *zmk_display_status_screen(void)
     lv_obj_set_style_text_font(lbl_layer, &lv_font_montserrat_16, LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(lbl_layer, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_layer, LV_ALIGN_BOTTOM_MID, 0, -12);
+
+    /* Seed the activity clock so sleep works even with zero input events. */
+    atomic_set(&g_last_activity, (atomic_val_t)k_uptime_get_32());
+    atomic_set(&g_sleeping, 0);
+    set_backlight(true);
 
     lv_timer_create(mouse_poll_cb, MOUSE_POLL_MS, NULL);
     mouse_poll_cb(NULL);
