@@ -20,6 +20,22 @@
         zephyr,display = &st7789v;
     };
 
+    };
+
+    /* ZMK only compiles split sensor-event handling (sensor-bindings ->
+     * rot_enc -> ec_s -> wheel) when a zmk,keymap-sensors node exists. The
+     * central has no physical encoder: EC11 events arrive over the split link
+     * carrying sensor_index 0. A disabled placeholder establishes that index
+     * so the forwarded events are routed to the default layer's rot_enc. */
+    scroll_sensor_placeholder: scroll_sensor_placeholder {
+        compatible = "zmk,sensor-encoder-mock";
+        status = "disabled";
+    };
+    sensors: sensors {
+        compatible = "zmk,keymap-sensors";
+        status = "okay";
+        sensors = <&scroll_sensor_placeholder>;
+        triggers-per-rotation = <12>;
     /* No physical keys on the dongle; key events arrive over the split link.
      * IMPORTANT: dimensions MUST match the 3x3 / 9-key central keymap. A 0x0
      * kscan makes ZMK_KEYMAP_LEN=0, so all 9 &mkp bindings are dropped as
