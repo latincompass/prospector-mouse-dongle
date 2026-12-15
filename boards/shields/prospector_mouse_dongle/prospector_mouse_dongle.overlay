@@ -20,22 +20,6 @@
         zephyr,display = &st7789v;
     };
 
-    };
-
-    /* The central has no physical encoder; split EC11 events arrive with
-     * sensor_index 0. A disabled mock sensor establishes that index so the
-     * forwarded events reach the default layer's &rot_enc binding. */
-    mock_scroll: mock_scroll {
-        compatible = "zmk,sensor-encoder-mock";
-        status = "disabled";
-    };
-
-    sensors: sensors {
-        compatible = "zmk,keymap-sensors";
-        sensors = <&mock_scroll>;
-        triggers-per-rotation = <20>;
-    };
-
     /* No physical keys on the dongle; key events arrive over the split link.
      * IMPORTANT: dimensions MUST match the 3x3 / 9-key central keymap. A 0x0
      * kscan makes ZMK_KEYMAP_LEN=0, so all 9 &mkp bindings are dropped as
