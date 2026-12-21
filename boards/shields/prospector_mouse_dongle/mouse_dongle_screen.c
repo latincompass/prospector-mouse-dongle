@@ -45,6 +45,12 @@
 
 LOG_MODULE_REGISTER(mouse_dongle_screen, LOG_LEVEL_INF);
 
+/* ---- Fendi monster eyes (generated C arrays in fendi_eyes.c) ------------- */
+extern const lv_img_dsc_t eye_left_open;
+extern const lv_img_dsc_t eye_left_closed;
+extern const lv_img_dsc_t eye_right_open;
+extern const lv_img_dsc_t eye_right_closed;
+
 /* ---- Button bit definitions (match INPUT_BTN_0+n and pointing.h) --------- */
 #define MDB_LEFT   BIT(0)  /* MB1 / LCLK / INPUT_BTN_0 */
 #define MDB_RIGHT  BIT(1)  /* MB2 / RCLK / INPUT_BTN_1 */
@@ -78,6 +84,11 @@ static uint32_t g_rate_smooth;    /* smoothed Hz for the bottom RX line */
  * A held button counts once; releasing and pressing again counts again. */
 static atomic_t g_click_count = ATOMIC_INIT(0);
 static uint32_t g_cps;            /* last 1s measured clicks/s */
+
+/* ---- Eye blink: press edge starts a short closed-eye animation ---------- */
+#define BLINK_MS 140
+static atomic_t g_blink_left_at = ATOMIC_INIT(0);
+static atomic_t g_blink_right_at = ATOMIC_INIT(0);
 
 /* ---- Screen sleep: draw a full black veil after inactivity --------------- */
 #define SLEEP_IDLE_MS (1 * 60 * 1000) /* 1 minute of no mouse activity */
@@ -142,6 +153,12 @@ static void mouse_input_cb(struct input_event *evt, void *user_data)
          * repeated key-down event does not inflate the count. */
         if (!(atomic_get(&g_button_bits) & bit)) {
             atomic_inc(&g_click_count);
+            /* Blink the matching eye on the press edge */
+            if (evt->code == INPUT_BTN_0) {
+                atomic_set(&g_blink_left_at, (atomic_val_t)k_uptime_get_32());
+            } else if (evt->code == INPUT_BTN_1) {
+                atomic_set(&g_blink_right_at, (atomic_val_t)k_uptime_get_32());
+            }
         }
         atomic_or(&g_button_bits, bit);
     } else {
@@ -152,7 +169,6 @@ static void mouse_input_cb(struct input_event *evt, void *user_data)
 INPUT_CALLBACK_DEFINE(NULL, mouse_input_cb, NULL);
 
 /* ---- Static text buffers ------------------------------------------------- */
-static char stbuf_name[32] = "HASUobs";
 static char stbuf_layer[24] = "L0";
 static char stbuf_status[40] = "Waiting for mouse...";
 static char stbuf_wheel[16] = "";
@@ -164,7 +180,8 @@ static char stbuf_soc[12] = "0%";
 
 /* ---- LVGL objects -------------------------------------------------------- */
 static lv_obj_t *screen;
-static lv_obj_t *lbl_name;
+static lv_obj_t *eye_left;
+static lv_obj_t *eye_right;
 static lv_obj_t *lbl_status;
 static lv_obj_t *lbl_layer;
 static lv_obj_t *lbl_poll;
@@ -450,6 +467,24 @@ static void mouse_poll_cb(lv_timer_t *timer)
         return;
     }
 
+    /* ---- Eye blink: swap to closed image briefly after a press edge ----- */
+    if (eye_left) {
+        uint32_t t = (uint32_t)atomic_get(&g_blink_left_at);
+        bool blinking = (t != 0) && ((now - t) < BLINK_MS);
+        lv_img_set_src(eye_left, blinking ? &eye_left_closed : &eye_left_open);
+        if (t != 0 && !blinking) {
+            atomic_set(&g_blink_left_at, 0);
+        }
+    }
+    if (eye_right) {
+        uint32_t t = (uint32_t)atomic_get(&g_blink_right_at);
+        bool blinking = (t != 0) && ((now - t) < BLINK_MS);
+        lv_img_set_src(eye_right, blinking ? &eye_right_closed : &eye_right_open);
+        if (t != 0 && !blinking) {
+            atomic_set(&g_blink_right_at, 0);
+        }
+    }
+
     /* ---- REAL poll-rate: count X/Y reports over a 1s window ------------- */
     if (g_rate_last_ms == 0) {
         g_rate_last_ms = now;
@@ -627,17 +662,21 @@ lv_obj_t *zmk_display_status_screen(void)
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_STATE_DEFAULT);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    lbl_name = lv_label_create(screen);
-    lv_label_set_text_static(lbl_name, stbuf_name);
-    lv_obj_set_style_text_font(lbl_name, &lv_font_montserrat_20, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_name, C_TEXT, LV_STATE_DEFAULT);
-    lv_obj_align(lbl_name, LV_ALIGN_TOP_MID, 0, 6);
+    /* Fendi monster eyes replace the device-name row. Two independent image
+     * objects so each eye can blink on its own mouse button. */
+    eye_left = lv_img_create(screen);
+    lv_img_set_src(eye_left, &eye_left_open);
+    lv_obj_align(eye_left, LV_ALIGN_TOP_MID, -31, 2);
+
+    eye_right = lv_img_create(screen);
+    lv_img_set_src(eye_right, &eye_right_open);
+    lv_obj_align(eye_right, LV_ALIGN_TOP_MID, 31, 2);
 
     lbl_status = lv_label_create(screen);
     lv_label_set_text_static(lbl_status, stbuf_status);
     lv_obj_set_style_text_font(lbl_status, &lv_font_montserrat_12, LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(lbl_status, C_GOOD, LV_STATE_DEFAULT);
-    lv_obj_align(lbl_status, LV_ALIGN_TOP_MID, 0, 34);
+    lv_obj_align(lbl_status, LV_ALIGN_TOP_MID, 0, 46);
 
     create_mouse_graphic();
     create_info_column();
