@@ -207,6 +207,7 @@ static lv_obj_t *layer_digits[7];
 #define C_MUTED      lv_color_hex(0x2E4A6A)   /* muted blue */
 #define C_ACCENT     lv_color_hex(0xA0F0F0)   /* cyan accent */
 #define C_GOOD       lv_color_hex(0x7FC24A)   /* green status */
+#define C_CLICK      lv_color_hex(0x54E964)   /* bright BLE-style green (ref) for CLICK/S */
 
 static void style_plate(lv_obj_t *obj, lv_color_t idle, lv_color_t on)
 {
@@ -345,7 +346,7 @@ static void create_info_column(void)
     lbl_cps = lv_label_create(screen);
     lv_label_set_text_static(lbl_cps, stbuf_cps);
     lv_obj_set_style_text_font(lbl_cps, &lv_font_montserrat_20, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_cps, C_GOOD, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_cps, C_CLICK, LV_STATE_DEFAULT);
     lv_obj_align(lbl_cps, LV_ALIGN_TOP_RIGHT, -12, 112);
 
     /* BLE status: title + ON/OFF (green), row 3 */
