@@ -203,8 +203,7 @@ static lv_obj_t *layer_digits[7];
 #define C_SIDE_IDLE  lv_color_hex(0x3A5A80)   /* steel blue       */
 #define C_SIDE_ON    lv_color_hex(0x90B0E0)   /* light blue       */
 
-#define C_TEXT       lv_color_hex(0xF0F0F0)   /* white */
-#define C_MUTED      lv_color_hex(0x2E4A6A)   /* muted blue */
+#define C_TEXT       lv_color_hex(0xF0F0F0)   /* white - titles + labels */
 #define C_ACCENT     lv_color_hex(0xA0F0F0)   /* cyan accent */
 #define C_GOOD       lv_color_hex(0x7FC24A)   /* green status */
 #define C_CLICK      lv_color_hex(0x54E964)   /* bright BLE-style green (ref) for CLICK/S */
@@ -327,7 +326,7 @@ static void create_info_column(void)
     lv_obj_t *lbl_poll_title = lv_label_create(screen);
     lv_label_set_text_static(lbl_poll_title, "POLL RATE");
     lv_obj_set_style_text_font(lbl_poll_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_poll_title, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_poll_title, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_poll_title, LV_ALIGN_TOP_RIGHT, -12, 54);
 
     lbl_poll = lv_label_create(screen);
@@ -340,7 +339,7 @@ static void create_info_column(void)
     lv_obj_t *lbl_cps_title = lv_label_create(screen);
     lv_label_set_text_static(lbl_cps_title, "CLICK/S");
     lv_obj_set_style_text_font(lbl_cps_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_cps_title, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_cps_title, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_cps_title, LV_ALIGN_TOP_RIGHT, -12, 98);
 
     lbl_cps = lv_label_create(screen);
@@ -353,7 +352,7 @@ static void create_info_column(void)
     lv_obj_t *lbl_ble_title = lv_label_create(screen);
     lv_label_set_text_static(lbl_ble_title, "BLE LINK");
     lv_obj_set_style_text_font(lbl_ble_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_ble_title, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_ble_title, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_ble_title, LV_ALIGN_TOP_RIGHT, -12, 142);
 
     lbl_ble = lv_label_create(screen);
@@ -366,7 +365,7 @@ static void create_info_column(void)
     lv_obj_t *lbl_layer_title = lv_label_create(screen);
     lv_label_set_text_static(lbl_layer_title, "Layer");
     lv_obj_set_style_text_font(lbl_layer_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_layer_title, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_layer_title, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_layer_title, LV_ALIGN_BOTTOM_MID, 66, -38);
 
     for (int i = 0; i < 7; i++) {
@@ -374,7 +373,7 @@ static void create_info_column(void)
         char t[2] = {(char)('0' + i), '\0'};
         lv_label_set_text(layer_digits[i], t);
         lv_obj_set_style_text_font(layer_digits[i], &lv_font_montserrat_12, LV_STATE_DEFAULT);
-        lv_obj_set_style_text_color(layer_digits[i], C_MUTED, LV_STATE_DEFAULT);
+        lv_obj_set_style_text_color(layer_digits[i], C_TEXT, LV_STATE_DEFAULT);
         lv_obj_align(layer_digits[i], LV_ALIGN_BOTTOM_MID, 66 + (i - 3) * 17, -18);
     }
 
@@ -412,7 +411,7 @@ static void create_bottom_tier(void)
     lbl_rx = lv_label_create(screen);
     lv_label_set_text_static(lbl_rx, stbuf_rx);
     lv_obj_set_style_text_font(lbl_rx, &lv_font_montserrat_12, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_rx, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_rx, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_rx, LV_ALIGN_BOTTOM_LEFT, 12, -6);
 }
 
@@ -577,7 +576,7 @@ static void mouse_poll_cb(lv_timer_t *timer)
         if ((zmk_keymap_layer_index_t)i == idx) {
             lv_obj_set_style_text_color(layer_digits[i], C_ACCENT, LV_STATE_DEFAULT);
         } else {
-            lv_obj_set_style_text_color(layer_digits[i], C_MUTED, LV_STATE_DEFAULT);
+            lv_obj_set_style_text_color(layer_digits[i], C_TEXT, LV_STATE_DEFAULT);
         }
     }
 
