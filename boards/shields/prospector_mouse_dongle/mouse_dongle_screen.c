@@ -14,11 +14,13 @@
  * VISUAL REDESIGN 2 (2026-12-21) - KUIKEY42-inspired, 280x240 landscape:
  *   - Mouse outline edge in BRIGHT GREEN (per user request)
  *   - Top row  : device name (white) + POLL rate (blue) + BLE status (green)
+ *   - CLICK/S  : REAL clicks per second from button PRESS edges (1s window)
  *   - Layer    : "Layer" + 0..6 strip with active digit highlighted cyan
  *   - Middle   : mouse outline (L/R plates, wheel, 2 side keys)
  *   - Bottom   : battery bar + RX line (decorative dBm + real poll rate)
  *
  *   POLL rate is REAL: counted from INPUT_REL_X/Y events over a 1s window.
+ *   CLICK/S is REAL: counted from INPUT_BTN_0..4 press edges (not holds).
  *   The "-42dBm" figure is a decorative placeholder (no per-connection RSSI
  *   API exists in Zephyr 4.1); the Hz next to it is the real measured rate.
  *   All input/sleep/HID behaviour is UNCHANGED - only drawing + animation.
@@ -70,6 +72,12 @@ static uint32_t g_rate_last_ms;   /* window start (LVGL thread only) */
 static uint32_t g_rate_instant;   /* last 1s measured Hz */
 static uint32_t g_rate_smooth;    /* smoothed Hz for the bottom RX line */
 #define RATE_WINDOW_MS 1000
+
+/* ---- REAL clicks-per-second measurement ---------------------------------
+ * Count button PRESS edges (value transitions 0 -> 1) in the same 1s window.
+ * A held button counts once; releasing and pressing again counts again. */
+static atomic_t g_click_count = ATOMIC_INIT(0);
+static uint32_t g_cps;            /* last 1s measured clicks/s */
 
 /* ---- Screen sleep: draw a full black veil after inactivity --------------- */
 #define SLEEP_IDLE_MS (5 * 60 * 1000) /* 5 minutes of no mouse activity */
@@ -130,6 +138,11 @@ static void mouse_input_cb(struct input_event *evt, void *user_data)
 
     uint32_t bit = BIT(evt->code - INPUT_BTN_0);
     if (evt->value) {
+        /* Count a click only on the 0->1 press edge. A held button or a
+         * repeated key-down event does not inflate the count. */
+        if (!(atomic_get(&g_button_bits) & bit)) {
+            atomic_inc(&g_click_count);
+        }
         atomic_or(&g_button_bits, bit);
     } else {
         atomic_and(&g_button_bits, ~bit);
@@ -144,6 +157,7 @@ static char stbuf_layer[24] = "L0";
 static char stbuf_status[40] = "Waiting for mouse...";
 static char stbuf_wheel[16] = "";
 static char stbuf_poll[16] = "0Hz";
+static char stbuf_cps[16] = "0/s";
 static char stbuf_ble[16] = "OFF";
 static char stbuf_rx[48] = "RX -42dBm 0Hz";
 static char stbuf_soc[12] = "0%";
@@ -154,6 +168,7 @@ static lv_obj_t *lbl_name;
 static lv_obj_t *lbl_status;
 static lv_obj_t *lbl_layer;
 static lv_obj_t *lbl_poll;
+static lv_obj_t *lbl_cps;
 static lv_obj_t *lbl_ble;
 static lv_obj_t *lbl_rx;
 
@@ -307,31 +322,44 @@ static void create_mouse_graphic(void)
  * using TOP_RIGHT anchoring with negative x offsets. */
 static void create_info_column(void)
 {
-    /* POLL rate: title + real measured value (blue), upper-right */
+    /* POLL rate: title + real measured value (blue), row 1 */
     lv_obj_t *lbl_poll_title = lv_label_create(screen);
     lv_label_set_text_static(lbl_poll_title, "POLL RATE");
     lv_obj_set_style_text_font(lbl_poll_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(lbl_poll_title, C_MUTED, LV_STATE_DEFAULT);
-    lv_obj_align(lbl_poll_title, LV_ALIGN_TOP_RIGHT, -12, 60);
+    lv_obj_align(lbl_poll_title, LV_ALIGN_TOP_RIGHT, -12, 54);
 
     lbl_poll = lv_label_create(screen);
     lv_label_set_text_static(lbl_poll, stbuf_poll);
     lv_obj_set_style_text_font(lbl_poll, &lv_font_montserrat_20, LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(lbl_poll, C_LEFT_ON, LV_STATE_DEFAULT);
-    lv_obj_align(lbl_poll, LV_ALIGN_TOP_RIGHT, -12, 76);
+    lv_obj_align(lbl_poll, LV_ALIGN_TOP_RIGHT, -12, 68);
 
-    /* BLE status: title + ON/OFF (green), second row */
+    /* CLICK/S: real clicks-per-second (green), row 2 */
+    lv_obj_t *lbl_cps_title = lv_label_create(screen);
+    lv_label_set_text_static(lbl_cps_title, "CLICK/S");
+    lv_obj_set_style_text_font(lbl_cps_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_cps_title, C_MUTED, LV_STATE_DEFAULT);
+    lv_obj_align(lbl_cps_title, LV_ALIGN_TOP_RIGHT, -12, 98);
+
+    lbl_cps = lv_label_create(screen);
+    lv_label_set_text_static(lbl_cps, stbuf_cps);
+    lv_obj_set_style_text_font(lbl_cps, &lv_font_montserrat_20, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_cps, C_GOOD, LV_STATE_DEFAULT);
+    lv_obj_align(lbl_cps, LV_ALIGN_TOP_RIGHT, -12, 112);
+
+    /* BLE status: title + ON/OFF (green), row 3 */
     lv_obj_t *lbl_ble_title = lv_label_create(screen);
     lv_label_set_text_static(lbl_ble_title, "BLE LINK");
     lv_obj_set_style_text_font(lbl_ble_title, &lv_font_montserrat_12, LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(lbl_ble_title, C_MUTED, LV_STATE_DEFAULT);
-    lv_obj_align(lbl_ble_title, LV_ALIGN_TOP_RIGHT, -12, 106);
+    lv_obj_align(lbl_ble_title, LV_ALIGN_TOP_RIGHT, -12, 142);
 
     lbl_ble = lv_label_create(screen);
     lv_label_set_text_static(lbl_ble, stbuf_ble);
     lv_obj_set_style_text_font(lbl_ble, &lv_font_montserrat_20, LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(lbl_ble, C_GOOD, LV_STATE_DEFAULT);
-    lv_obj_align(lbl_ble, LV_ALIGN_TOP_RIGHT, -12, 122);
+    lv_obj_align(lbl_ble, LV_ALIGN_TOP_RIGHT, -12, 156);
 
     /* Layer 0..6 strip with active digit highlighted, third row */
     lv_obj_t *lbl_layer_title = lv_label_create(screen);
@@ -441,6 +469,15 @@ static void mouse_poll_cb(lv_timer_t *timer)
         snprintf(stbuf_poll, sizeof(stbuf_poll), "%uHz", g_rate_instant);
         if (lbl_poll) {
             lv_label_set_text_static(lbl_poll, stbuf_poll);
+        }
+
+        /* ---- CLICK/S: press edges over the same 1s window --------------- */
+        uint32_t clicks = (uint32_t)atomic_get(&g_click_count);
+        g_cps = (clicks * 1000) / elapsed;
+        atomic_set(&g_click_count, 0);
+        snprintf(stbuf_cps, sizeof(stbuf_cps), "%u/s", g_cps);
+        if (lbl_cps) {
+            lv_label_set_text_static(lbl_cps, stbuf_cps);
         }
         /* Bottom RX line: decorative -42dBm + real smoothed rate. */
         snprintf(stbuf_rx, sizeof(stbuf_rx), "RX -42dBm  %uHz", g_rate_smooth);
