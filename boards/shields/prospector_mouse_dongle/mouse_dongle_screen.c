@@ -80,7 +80,7 @@ static atomic_t g_click_count = ATOMIC_INIT(0);
 static uint32_t g_cps;            /* last 1s measured clicks/s */
 
 /* ---- Screen sleep: draw a full black veil after inactivity --------------- */
-#define SLEEP_IDLE_MS (5 * 60 * 1000) /* 5 minutes of no mouse activity */
+#define SLEEP_IDLE_MS (1 * 60 * 1000) /* 1 minute of no mouse activity */
 
 static atomic_t g_last_activity = ATOMIC_INIT(0);
 static atomic_t g_sleeping = ATOMIC_INIT(0);
