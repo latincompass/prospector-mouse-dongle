@@ -211,8 +211,8 @@ static lv_obj_t *layer_digits[7];
 #define C_BORDER     lv_color_hex(0x1E3A5A)   /* steel blue - battery bar track */
 #define C_EDGE       lv_color_hex(0x7CFC5A)   /* BRIGHT GREEN mouse edge (ref) */
 
-#define C_LEFT_IDLE  lv_color_hex(0xC2185B)   /* pink (rest)      */
-#define C_LEFT_ON    lv_color_hex(0xFF69B4)   /* bright pink      */
+#define C_LEFT_IDLE  lv_color_hex(0xA85188)   /* soft pink (rest) */
+#define C_LEFT_ON    lv_color_hex(0xFE7FD1)   /* soft pink (ref)  */
 #define C_RIGHT_IDLE lv_color_hex(0x2E7D32)   /* green (rest)     */
 #define C_RIGHT_ON   lv_color_hex(0x7CFC5A)   /* bright green     */
 #define C_MID_IDLE   lv_color_hex(0x2A6E82)   /* teal-grey        */
