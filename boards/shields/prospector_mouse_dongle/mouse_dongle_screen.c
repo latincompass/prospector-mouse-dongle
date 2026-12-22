@@ -211,10 +211,10 @@ static lv_obj_t *layer_digits[7];
 #define C_BORDER     lv_color_hex(0x1E3A5A)   /* steel blue - battery bar track */
 #define C_EDGE       lv_color_hex(0x7CFC5A)   /* BRIGHT GREEN mouse edge (ref) */
 
-#define C_LEFT_IDLE  lv_color_hex(0x1E5AA8)   /* reference blue   */
-#define C_LEFT_ON    lv_color_hex(0x5BB8F5)   /* bright blue      */
-#define C_RIGHT_IDLE lv_color_hex(0x2E7D32)   /* reference green  */
-#define C_RIGHT_ON   lv_color_hex(0x7FC24A)   /* bright green     */
+#define C_LEFT_IDLE  lv_color_hex(0xC2185B)   /* pink (rest)      */
+#define C_LEFT_ON    lv_color_hex(0xFF69B4)   /* bright pink      */
+#define C_RIGHT_IDLE lv_color_hex(0x2E7D32)   /* green (rest)     */
+#define C_RIGHT_ON   lv_color_hex(0x7CFC5A)   /* bright green     */
 #define C_MID_IDLE   lv_color_hex(0x2A6E82)   /* teal-grey        */
 #define C_MID_ON     lv_color_hex(0xA0F0F0)   /* bright cyan      */
 #define C_SIDE_IDLE  lv_color_hex(0x3A5A80)   /* steel blue       */
@@ -349,7 +349,7 @@ static void create_info_column(void)
     lbl_poll = lv_label_create(screen);
     lv_label_set_text_static(lbl_poll, stbuf_poll);
     lv_obj_set_style_text_font(lbl_poll, &lv_font_montserrat_20, LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(lbl_poll, C_LEFT_ON, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(lbl_poll, C_TEXT, LV_STATE_DEFAULT);
     lv_obj_align(lbl_poll, LV_ALIGN_TOP_RIGHT, -12, 68);
 
     /* CLICK/S: real clicks-per-second (green), row 2 */
